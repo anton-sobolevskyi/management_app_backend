@@ -5,6 +5,8 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AttachmentsService } from '../attachments/attachments.service';
+import { AuditService } from '../common/audit/audit.service';
+import { AuditActions } from '../common/audit/audit.actions';
 import { CreateTaskDto } from './dto/create-task.dto';
 import { UpdateTaskDto } from './dto/update-task.dto';
 import { TaskResponseDto } from './dto/task-response.dto';
@@ -59,6 +61,7 @@ export class TasksService {
   constructor(
     private prisma: PrismaService,
     private attachmentsService: AttachmentsService,
+    private audit: AuditService,
   ) {}
 
   private async assertAssigneeIsMember(
@@ -85,7 +88,7 @@ export class TasksService {
   ): Promise<TaskResponseDto> {
     await this.assertAssigneeIsMember(projectId, dto.assignedToId);
 
-    return this.prisma.task.create({
+    const task = await this.prisma.task.create({
       data: {
         ...dto,
         dueDate: toDueDate(dto.dueDate),
@@ -93,6 +96,21 @@ export class TasksService {
         createdById,
       },
     });
+
+    this.audit.log({
+      actorId: createdById,
+      action: AuditActions.TASK_CREATED,
+      resourceType: 'task',
+      resourceId: task.id,
+      projectId,
+      metadata: {
+        title: task.title,
+        status: task.status,
+        assignedToId: task.assignedToId,
+      },
+    });
+
+    return task;
   }
 
   async findAll(
@@ -227,7 +245,11 @@ export class TasksService {
     };
   }
 
-  async update(id: string, dto: UpdateTaskDto): Promise<TaskResponseDto> {
+  async update(
+    id: string,
+    dto: UpdateTaskDto,
+    actorUserId?: string,
+  ): Promise<TaskResponseDto> {
     const existing = await this.prisma.task.findFirst({
       where: { id, deletedAt: null },
     });
@@ -240,19 +262,59 @@ export class TasksService {
       await this.assertAssigneeIsMember(existing.projectId, dto.assignedToId);
     }
 
-    return this.prisma.task.update({
+    const task = await this.prisma.task.update({
       where: { id },
       data: {
         ...dto,
         dueDate: toDueDate(dto.dueDate),
       },
     });
+
+    const changes: Record<string, unknown> = {};
+    if (dto.status !== undefined && dto.status !== existing.status) {
+      changes.status = { from: existing.status, to: dto.status };
+    }
+    if (
+      dto.assignedToId !== undefined &&
+      dto.assignedToId !== existing.assignedToId
+    ) {
+      changes.assignedToId = {
+        from: existing.assignedToId,
+        to: dto.assignedToId,
+      };
+    }
+    if (dto.title !== undefined && dto.title !== existing.title) {
+      changes.title = { from: existing.title, to: dto.title };
+    }
+
+    if (Object.keys(changes).length > 0) {
+      let action: string = AuditActions.TASK_UPDATED;
+      if (changes.status && Object.keys(changes).length === 1) {
+        action = AuditActions.TASK_STATUS_CHANGED;
+      } else if (changes.assignedToId && Object.keys(changes).length === 1) {
+        action = AuditActions.TASK_ASSIGNED;
+      }
+
+      this.audit.log({
+        actorId: actorUserId ?? null,
+        action,
+        resourceType: 'task',
+        resourceId: task.id,
+        projectId: task.projectId,
+        metadata: { title: task.title, ...changes },
+      });
+    }
+
+    return task;
   }
 
-  async softDelete(id: string): Promise<TaskResponseDto> {
+  async softDelete(
+    id: string,
+    actorUserId?: string,
+  ): Promise<TaskResponseDto> {
     const exists = await this.prisma.task.findFirst({
       where: { id, deletedAt: null },
-      select: { id: true },
+      select: { id: true, projectId: true, title: true },
     });
 
     if (!exists) {
@@ -287,6 +349,15 @@ export class TasksService {
     });
 
     await this.attachmentsService.purgeObjects(stored);
+
+    this.audit.log({
+      actorId: actorUserId ?? null,
+      action: AuditActions.TASK_DELETED,
+      resourceType: 'task',
+      resourceId: id,
+      projectId: exists.projectId,
+      metadata: { title: exists.title },
+    });
 
     return task;
   }

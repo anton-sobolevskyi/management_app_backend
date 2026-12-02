@@ -14,6 +14,13 @@ export const AuditActions = {
   PROJECT_UPDATED: 'project.updated',
   PROJECT_DELETED: 'project.deleted',
 
+  // Tasks
+  TASK_CREATED: 'task.created',
+  TASK_UPDATED: 'task.updated',
+  TASK_DELETED: 'task.deleted',
+  TASK_STATUS_CHANGED: 'task.status_changed',
+  TASK_ASSIGNED: 'task.assigned',
+
   // Auth / account
   PASSWORD_CHANGED: 'auth.password.changed',
   PASSWORD_RESET: 'auth.password.reset',
@@ -24,3 +31,19 @@ export const AuditActions = {
 } as const;
 
 export type AuditAction = (typeof AuditActions)[keyof typeof AuditActions];
+
+/** Actions that are useful in a project activity feed (excludes pure auth noise). */
+export const PROJECT_FEED_ACTIONS: readonly string[] = [
+  AuditActions.MEMBER_ADDED,
+  AuditActions.MEMBER_ROLE_CHANGED,
+  AuditActions.MEMBER_REMOVED,
+  AuditActions.OWNERSHIP_TRANSFERRED,
+  AuditActions.PROJECT_CREATED,
+  AuditActions.PROJECT_UPDATED,
+  AuditActions.PROJECT_DELETED,
+  AuditActions.TASK_CREATED,
+  AuditActions.TASK_UPDATED,
+  AuditActions.TASK_DELETED,
+  AuditActions.TASK_STATUS_CHANGED,
+  AuditActions.TASK_ASSIGNED,
+];
