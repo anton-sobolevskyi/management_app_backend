@@ -37,6 +37,7 @@ model User {
   refreshTokens      RefreshToken[]
   oneTimeTokens      OneTimeToken[]
   uploadedFiles      Attachment[]    @relation("AttachmentUploadedBy")
+  auditEvents        AuditEvent[]
 
   @@index([deletedAt])
   @@map("users")
@@ -75,8 +76,9 @@ model Project {
   updatedAt   DateTime  @updatedAt
   deletedAt   DateTime?
 
-  members ProjectMember[]
-  tasks   Task[]
+  members     ProjectMember[]
+  tasks       Task[]
+  auditEvents AuditEvent[]
 
   @@index([deletedAt])
   @@map("projects")
@@ -177,6 +179,37 @@ model Attachment {
   @@index([commentId])
   @@index([uploadedById])
   @@map("attachments")
+}
+
+// ─────────────────────────────────────────────
+// Audit
+// ─────────────────────────────────────────────
+
+model AuditEvent {
+  id           String   @id @default(uuid())
+  /// Who performed the action. Null for system / background jobs.
+  actorId      String?
+  /// Dot-separated action, e.g. "project.member.added", "auth.password.changed"
+  action       String
+  /// Resource type: "project" | "task" | "user" | "member" | ...
+  resourceType String
+  resourceId   String?
+  /// Denormalised for fast project-scoped queries.
+  projectId    String?
+  /// Arbitrary JSON payload (role before/after, email, etc.). Keep small.
+  metadata     Json?
+  ip           String?
+  userAgent    String?
+  createdAt    DateTime @default(now())
+
+  actor   User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  project Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, createdAt(sort: Desc)])
+  @@index([actorId, createdAt(sort: Desc)])
+  @@index([resourceType, resourceId])
+  @@index([action, createdAt(sort: Desc)])
+  @@map("audit_events")
 }
 
 // ─────────────────────────────────────────────

@@ -16,6 +16,7 @@ import { TasksModule } from './tasks/tasks.module';
 import { CommentsModule } from './comments/comments.module';
 import { AttachmentsModule } from './attachments/attachments.module';
 import { AuthorizationModule } from './common/authorization/authorization.module';
+import { AuditModule } from './common/audit/audit.module';
 import { AppController } from './app/app.controller';
 import { AppService } from './app/app.service';
 import { PrismaModule } from './prisma/prisma.module';
@@ -30,6 +31,7 @@ import { RequestIdMiddleware } from './common/middleware/request-id.middleware';
     RateLimitModule,
     LoggerModule.forRoot(getLoggerParams()),
     PrismaModule,
+    AuditModule,
     AuthorizationModule,
     UsersModule,
     AuthModule,
