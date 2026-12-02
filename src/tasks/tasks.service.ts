@@ -24,6 +24,7 @@ export type TaskListFilters = {
   q?: string;
   dueBefore?: string;
   dueAfter?: string;
+  labelIds?: string[];
 };
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
@@ -43,6 +44,15 @@ function toDueDate(value: string | null | undefined): Date | null | undefined {
 }
 
 const TASK_DETAIL_COMMENT_LIMIT = 100;
+
+const LABEL_SELECT = {
+  id: true,
+  projectId: true,
+  name: true,
+  color: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
 
 @Injectable()
 export class TasksService {
@@ -126,16 +136,31 @@ export class TasksService {
       where.dueDate = dueDate;
     }
 
-    const [total, data] = await Promise.all([
+    // AND semantics: task must have every requested label
+    if (filters.labelIds?.length) {
+      where.AND = filters.labelIds.map((labelId) => ({
+        labels: { some: { labelId } },
+      }));
+    }
+
+    const [total, rows] = await Promise.all([
       this.prisma.task.count({ where }),
       this.prisma.task.findMany({
         where,
+        include: {
+          labels: { include: { label: { select: LABEL_SELECT } } },
+        },
         // id breaks ties so pages never repeat or skip rows
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip,
         take: limit,
       }),
     ]);
+
+    const data = rows.map(({ labels, ...task }) => ({
+      ...task,
+      labels: labels.map((tl) => tl.label),
+    }));
 
     return paginate(data, total, page, limit);
   }
@@ -187,6 +212,7 @@ export class TasksService {
           take: TASK_DETAIL_COMMENT_LIMIT,
         },
         attachments: { select: ATTACHMENT_PUBLIC_SELECT },
+        labels: { include: { label: { select: LABEL_SELECT } } },
       },
     });
 
@@ -194,7 +220,11 @@ export class TasksService {
       throw new NotFoundException('Task not found');
     }
 
-    return task;
+    const { labels, ...rest } = task;
+    return {
+      ...rest,
+      labels: labels.map((tl) => tl.label),
+    };
   }
 
   async update(id: string, dto: UpdateTaskDto): Promise<TaskResponseDto> {

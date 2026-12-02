@@ -7,6 +7,7 @@ import {
   UseGuards,
   HttpCode,
   ParseUUIDPipe,
+  NotFoundException,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -19,6 +20,7 @@ import { IsArray, IsUUID, ArrayMaxSize } from 'class-validator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { ProjectMemberGuard } from '../common/authorization/project-member.guard';
 import { ProjectScope } from '../common/decorators/project-scope.decorator';
+import { PrismaService } from '../prisma/prisma.service';
 import { LabelsService } from './labels.service';
 import { LabelResponseDto } from './dto/label-response.dto';
 
@@ -36,7 +38,10 @@ class AttachLabelsDto {
 @ProjectScope('task', 'taskId')
 @Controller('tasks/:taskId')
 export class TaskLabelsController {
-  constructor(private labels: LabelsService) {}
+  constructor(
+    private labels: LabelsService,
+    private prisma: PrismaService,
+  ) {}
 
   @ApiOperation({
     summary: 'Attach one or more labels to a task',
@@ -49,14 +54,13 @@ export class TaskLabelsController {
     @Param('taskId', ParseUUIDPipe) taskId: string,
     @Body() dto: AttachLabelsDto,
   ): Promise<LabelResponseDto[]> {
-    // projectId is resolved via the task in the service path through the guard;
-    // we still need it for the label ownership check – load from the task.
-    const task = await this.labels['prisma'].task.findFirst({
+    const task = await this.prisma.task.findFirst({
       where: { id: taskId, deletedAt: null },
       select: { projectId: true },
     });
-    // Guard already 404s non-members; this is a safety net.
-    if (!task) return [];
+    if (!task) {
+      throw new NotFoundException('Task not found');
+    }
     return this.labels.attachToTask(task.projectId, taskId, dto.labelIds);
   }
 
@@ -68,11 +72,13 @@ export class TaskLabelsController {
     @Param('taskId', ParseUUIDPipe) taskId: string,
     @Param('labelId', ParseUUIDPipe) labelId: string,
   ): Promise<void> {
-    const task = await this.labels['prisma'].task.findFirst({
+    const task = await this.prisma.task.findFirst({
       where: { id: taskId, deletedAt: null },
       select: { projectId: true },
     });
-    if (!task) return;
+    if (!task) {
+      throw new NotFoundException('Task not found');
+    }
     await this.labels.detachFromTask(task.projectId, taskId, labelId);
   }
 }
