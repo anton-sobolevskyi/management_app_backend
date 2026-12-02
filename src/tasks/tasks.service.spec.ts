@@ -3,6 +3,8 @@ import { TasksService } from './tasks.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AttachmentsService } from '../attachments/attachments.service';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { AuditService } from '../common/audit/audit.service';
+import { NotificationsService } from '../notifications/notifications.service';
 
 describe('TasksService', () => {
   let service: TasksService;
@@ -30,12 +32,20 @@ describe('TasksService', () => {
     purgeObjects: jest.fn(),
   };
 
+  const mockAuditService = {
+    log: jest.fn(),
+  };
+
+  const mockNotifications = {};
+
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         TasksService,
         { provide: PrismaService, useValue: mockPrisma },
         { provide: AttachmentsService, useValue: mockAttachments },
+        { provide: AuditService, useValue: mockAuditService },
+        { provide: NotificationsService, useValue: mockNotifications },
       ],
     }).compile();
 
@@ -125,7 +135,11 @@ describe('TasksService', () => {
 
   describe('findOne', () => {
     it('should exclude soft-deleted comments', async () => {
-      mockPrisma.task.findFirst.mockResolvedValue({ id: '1', comments: [] });
+      mockPrisma.task.findFirst.mockResolvedValue({
+        id: '1',
+        comments: [],
+        labels: [],
+      });
 
       await service.findOne('1');
 
@@ -139,7 +153,7 @@ describe('TasksService', () => {
     });
 
     it('never exposes storage keys of attachments', async () => {
-      mockPrisma.task.findFirst.mockResolvedValue({ id: '1' });
+      mockPrisma.task.findFirst.mockResolvedValue({ id: '1', labels: [] });
 
       await service.findOne('1');
 

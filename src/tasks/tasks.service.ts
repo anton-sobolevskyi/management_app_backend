@@ -440,10 +440,7 @@ export class TasksService {
     return task;
   }
 
-  async softDelete(
-    id: string,
-    actorUserId?: string,
-  ): Promise<TaskResponseDto> {
+  async softDelete(id: string, actorUserId?: string): Promise<TaskResponseDto> {
     const exists = await this.prisma.task.findFirst({
       where: { id, deletedAt: null },
       select: { id: true, projectId: true, title: true },

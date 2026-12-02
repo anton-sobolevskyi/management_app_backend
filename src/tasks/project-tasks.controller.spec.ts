@@ -40,7 +40,7 @@ describe('ProjectTasksController', () => {
       status: 'TODO',
       q: 'bug',
       dueBefore: '2026-10-31',
-    } as any);
+    });
 
     expect(service.findAll).toHaveBeenCalledWith(
       'proj-1',

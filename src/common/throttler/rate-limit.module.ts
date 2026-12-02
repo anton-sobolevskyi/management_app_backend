@@ -1,9 +1,6 @@
 import { Global, Module, Logger } from '@nestjs/common';
 import Redis from 'ioredis';
-import {
-  InMemoryRateLimitStore,
-  RATE_LIMIT_STORE,
-} from './rate-limit.store';
+import { InMemoryRateLimitStore, RATE_LIMIT_STORE } from './rate-limit.store';
 import { RedisRateLimitStore } from './redis-rate-limit.store';
 
 /**

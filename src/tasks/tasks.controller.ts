@@ -53,10 +53,7 @@ export class TasksController {
   @ApiResponse({ status: 200, type: TaskResponseDto })
   @Roles(Role.OWNER, Role.ADMIN)
   @Delete(':id')
-  softDelete(
-    @Param('id') id: string,
-    @CurrentUser('userId') userId: string,
-  ) {
+  softDelete(@Param('id') id: string, @CurrentUser('userId') userId: string) {
     return this.tasksService.softDelete(id, userId);
   }
 }

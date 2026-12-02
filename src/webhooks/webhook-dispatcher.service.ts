@@ -72,8 +72,7 @@ export class WebhookDispatcherService {
     await Promise.allSettled(
       endpoints
         .filter(
-          (ep) =>
-            ep.events.length === 0 || ep.events.includes(event.action),
+          (ep) => ep.events.length === 0 || ep.events.includes(event.action),
         )
         .map((ep) => this.post(ep.url, ep.secret, body, payload.id)),
     );

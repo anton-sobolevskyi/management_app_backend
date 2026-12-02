@@ -97,13 +97,8 @@ export class WebhooksService {
   }
 
   private assertHttpsInProduction(url: string): void {
-    if (
-      process.env.NODE_ENV === 'production' &&
-      !url.startsWith('https://')
-    ) {
-      throw new BadRequestException(
-        'Webhook URL must use HTTPS in production',
-      );
+    if (process.env.NODE_ENV === 'production' && !url.startsWith('https://')) {
+      throw new BadRequestException('Webhook URL must use HTTPS in production');
     }
   }
 }

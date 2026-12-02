@@ -230,7 +230,8 @@ export class AuthController {
 
   @ApiOperation({
     summary: 'Revoke a single session',
-    description: 'Ends one device/session by its id. 404 if not found or not owned.',
+    description:
+      'Ends one device/session by its id. 404 if not found or not owned.',
   })
   @ApiResponse({ status: 204 })
   @ApiResponse({ status: 404, description: 'Session not found' })

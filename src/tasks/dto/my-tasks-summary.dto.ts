@@ -1,7 +1,9 @@
 import { ApiProperty } from '@nestjs/swagger';
 
 export class MyTasksSummaryDto {
-  @ApiProperty({ description: 'Open tasks with dueDate before start of today (UTC)' })
+  @ApiProperty({
+    description: 'Open tasks with dueDate before start of today (UTC)',
+  })
   overdue!: number;
 
   @ApiProperty({ description: 'Open tasks due today (UTC)' })

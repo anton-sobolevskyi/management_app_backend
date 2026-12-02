@@ -30,13 +30,18 @@ describe('exposed fields', () => {
     expect(Object.keys(Prisma.ModelName).sort()).toEqual(
       [
         'Attachment',
+        'AuditEvent',
         'Comment',
+        'Label',
+        'Notification',
         'OneTimeToken',
         'Project',
         'ProjectMember',
         'RefreshToken',
         'Task',
+        'TaskLabel',
         'User',
+        'WebhookEndpoint',
       ].sort(),
     );
   });

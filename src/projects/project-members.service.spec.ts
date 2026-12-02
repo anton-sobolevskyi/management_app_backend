@@ -8,6 +8,7 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
+import { AuditService } from '../common/audit/audit.service';
 
 describe('ProjectMembersService', () => {
   let service: ProjectMembersService;
@@ -32,6 +33,7 @@ describe('ProjectMembersService', () => {
       providers: [
         ProjectMembersService,
         { provide: PrismaService, useValue: mockPrisma },
+        { provide: AuditService, useValue: { log: jest.fn() } },
       ],
     }).compile();
 

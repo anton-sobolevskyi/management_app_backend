@@ -9,7 +9,10 @@ import {
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { ProjectMemberGuard } from '../common/authorization/project-member.guard';
 import { ProjectScope } from '../common/decorators/project-scope.decorator';
-import { PaginatedResponseDto, PaginationQueryDto } from '../common/dto/pagination.dto';
+import {
+  PaginatedResponseDto,
+  PaginationQueryDto,
+} from '../common/dto/pagination.dto';
 import { ActivityService } from './activity.service';
 import { ActivityResponseDto } from './dto/activity-response.dto';
 

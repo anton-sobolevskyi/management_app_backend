@@ -42,7 +42,8 @@ export class ActivityResponseDto {
   @ApiPropertyOptional({
     type: () => ActivityActorDto,
     nullable: true,
-    description: 'Null when the actor was deleted or the event is system-generated',
+    description:
+      'Null when the actor was deleted or the event is system-generated',
   })
   actor!: ActivityActorDto | null;
 }
