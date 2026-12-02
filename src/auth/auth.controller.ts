@@ -1,12 +1,16 @@
 import {
   Controller,
   Post,
+  Get,
+  Delete,
+  Param,
   Body,
   UseGuards,
   Request,
   Response,
   HttpCode,
   UnauthorizedException,
+  ParseUUIDPipe,
 } from '@nestjs/common';
 import type {
   Response as ExpressResponse,
@@ -23,9 +27,10 @@ import {
 } from './dto/account-recovery.dto';
 import { RegisterDto } from './dto/register.dto';
 import { LocalAuthGuard } from './guards/local-auth.guard';
-import { ApiOperation, ApiResponse } from '@nestjs/swagger';
+import { ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 import { AuthResponseDto } from './dto/auth-response.dto';
 import { LoginDto } from './dto/login.dto';
+import { SessionResponseDto } from './dto/session-response.dto';
 import {
   SimpleThrottlerGuard,
   Throttle,
@@ -197,6 +202,65 @@ export class AuthController {
 
     res.clearCookie(REFRESH_COOKIE_NAME, getRefreshCookieOptions());
     return { message: 'Logged out successfully' };
+  }
+
+  // ─────────────────────────────────────────────
+  // Sessions
+  // ─────────────────────────────────────────────
+
+  @ApiOperation({
+    summary: 'List active sessions',
+    description:
+      'Returns non-revoked, non-expired refresh-token rows for the current user. The token material is never exposed.',
+  })
+  @ApiResponse({ status: 200, type: [SessionResponseDto] })
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Get('sessions')
+  async listSessions(
+    @CurrentUser() user: AuthUser,
+    @Request() req: ExpressRequest,
+  ): Promise<SessionResponseDto[]> {
+    const currentRefresh =
+      typeof req.cookies?.[REFRESH_COOKIE_NAME] === 'string'
+        ? req.cookies[REFRESH_COOKIE_NAME]
+        : undefined;
+    return this.authService.listSessions(user.userId, currentRefresh);
+  }
+
+  @ApiOperation({
+    summary: 'Revoke a single session',
+    description: 'Ends one device/session by its id. 404 if not found or not owned.',
+  })
+  @ApiResponse({ status: 204 })
+  @ApiResponse({ status: 404, description: 'Session not found' })
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(204)
+  @Delete('sessions/:id')
+  async revokeSession(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) sessionId: string,
+  ): Promise<void> {
+    await this.authService.revokeSession(user.userId, sessionId);
+  }
+
+  @ApiOperation({
+    summary: 'Logout from every device',
+    description:
+      'Revokes all refresh tokens and bumps tokenVersion so existing access tokens become invalid immediately. Clears the current refresh cookie.',
+  })
+  @ApiResponse({ status: 204 })
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(204)
+  @Post('logout-all')
+  async logoutAll(
+    @CurrentUser() user: AuthUser,
+    @Response({ passthrough: true }) res: ExpressResponse,
+  ): Promise<void> {
+    await this.authService.logoutAll(user.userId);
+    res.clearCookie(REFRESH_COOKIE_NAME, getRefreshCookieOptions());
   }
 
   private setRefreshCookie(res: ExpressResponse, token: string) {
