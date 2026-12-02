@@ -2,6 +2,7 @@ import {
   Injectable,
   UnauthorizedException,
   ConflictException,
+  NotFoundException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { randomBytes } from 'crypto';
@@ -12,6 +13,7 @@ import { normalizeEmail } from '../common/utils/email';
 import { AppConfigService } from '../config/app-config.service';
 import { PasswordService } from './password.service';
 import { revokeAllRefreshTokens } from './refresh-token.util';
+import { SessionResponseDto } from './dto/session-response.dto';
 
 /**
  * A refresh token that was rotated (or logged out) a moment ago may still be
@@ -157,6 +159,76 @@ export class AuthService {
       where: { token: tokenHash, revoked: false },
       data: { revoked: true, revokedAt: new Date() },
     });
+  }
+
+  /**
+   * List active sessions for the user.
+   * Only non-revoked, non-expired refresh-token rows are returned.
+   * Never exposes the token material itself.
+   */
+  async listSessions(
+    userId: string,
+    currentRefreshToken?: string,
+  ): Promise<SessionResponseDto[]> {
+    const now = new Date();
+    const rows = await this.prisma.refreshToken.findMany({
+      where: {
+        userId,
+        revoked: false,
+        expiresAt: { gt: now },
+      },
+      select: {
+        id: true,
+        createdAt: true,
+        expiresAt: true,
+        token: true,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const currentHash =
+      typeof currentRefreshToken === 'string'
+        ? hashToken(currentRefreshToken)
+        : null;
+
+    return rows.map((row) => ({
+      id: row.id,
+      createdAt: row.createdAt,
+      expiresAt: row.expiresAt,
+      current: currentHash !== null && row.token === currentHash,
+    }));
+  }
+
+  /**
+   * Revoke a single session by id. Only the owner can revoke their own sessions.
+   */
+  async revokeSession(userId: string, sessionId: string): Promise<void> {
+    const { count } = await this.prisma.refreshToken.updateMany({
+      where: {
+        id: sessionId,
+        userId,
+        revoked: false,
+      },
+      data: { revoked: true, revokedAt: new Date() },
+    });
+
+    if (count === 0) {
+      throw new NotFoundException('Session not found');
+    }
+  }
+
+  /**
+   * End every session and invalidate existing access tokens immediately
+   * by bumping tokenVersion.
+   */
+  async logoutAll(userId: string): Promise<void> {
+    await this.prisma.$transaction([
+      revokeAllRefreshTokens(this.prisma, userId),
+      this.prisma.user.update({
+        where: { id: userId },
+        data: { tokenVersion: { increment: 1 } },
+      }),
+    ]);
   }
 
   private async generateTokens(
