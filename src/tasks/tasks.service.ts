@@ -7,6 +7,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AttachmentsService } from '../attachments/attachments.service';
 import { AuditService } from '../common/audit/audit.service';
 import { AuditActions } from '../common/audit/audit.actions';
+import { NotificationsService } from '../notifications/notifications.service';
 import { CreateTaskDto } from './dto/create-task.dto';
 import { UpdateTaskDto } from './dto/update-task.dto';
 import { TaskResponseDto } from './dto/task-response.dto';
@@ -62,6 +63,7 @@ export class TasksService {
     private prisma: PrismaService,
     private attachmentsService: AttachmentsService,
     private audit: AuditService,
+    private notifications: NotificationsService,
   ) {}
 
   private async assertAssigneeIsMember(
@@ -79,6 +81,29 @@ export class TasksService {
     if (!membership) {
       throw new BadRequestException('Assignee must be a member of the project');
     }
+  }
+
+  private notifyAssignee(opts: {
+    assigneeId: string | null | undefined;
+    actorId?: string;
+    taskId: string;
+    projectId: string;
+    title: string;
+  }) {
+    const { assigneeId, actorId, taskId, projectId, title } = opts;
+    if (!assigneeId) return;
+    // Don't notify yourself
+    if (actorId && assigneeId === actorId) return;
+
+    this.notifications.notify({
+      userId: assigneeId,
+      type: 'task.assigned',
+      title: 'Task assigned to you',
+      body: title,
+      resourceType: 'task',
+      resourceId: taskId,
+      projectId,
+    });
   }
 
   async create(
@@ -108,6 +133,14 @@ export class TasksService {
         status: task.status,
         assignedToId: task.assignedToId,
       },
+    });
+
+    this.notifyAssignee({
+      assigneeId: task.assignedToId,
+      actorId: createdById,
+      taskId: task.id,
+      projectId,
+      title: task.title,
     });
 
     return task;
@@ -302,6 +335,19 @@ export class TasksService {
         resourceId: task.id,
         projectId: task.projectId,
         metadata: { title: task.title, ...changes },
+      });
+    }
+
+    if (
+      dto.assignedToId !== undefined &&
+      dto.assignedToId !== existing.assignedToId
+    ) {
+      this.notifyAssignee({
+        assigneeId: dto.assignedToId,
+        actorId: actorUserId,
+        taskId: task.id,
+        projectId: task.projectId,
+        title: task.title,
       });
     }
 

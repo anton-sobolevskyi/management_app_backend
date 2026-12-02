@@ -38,6 +38,7 @@ model User {
   oneTimeTokens      OneTimeToken[]
   uploadedFiles      Attachment[]    @relation("AttachmentUploadedBy")
   auditEvents        AuditEvent[]
+  notifications      Notification[]
 
   @@index([deletedAt])
   @@map("users")
@@ -245,6 +246,31 @@ model AuditEvent {
   @@index([resourceType, resourceId])
   @@index([action, createdAt(sort: Desc)])
   @@map("audit_events")
+}
+
+// ─────────────────────────────────────────────
+// Notification (in-app)
+// ─────────────────────────────────────────────
+
+model Notification {
+  id           String    @id @default(uuid())
+  userId       String
+  /// e.g. "task.assigned", "project.member.added"
+  type         String
+  title        String
+  body         String?
+  /// Optional deep-link targets for the client
+  resourceType String?
+  resourceId   String?
+  projectId    String?
+  readAt       DateTime?
+  createdAt    DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt, createdAt(sort: Desc)])
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("notifications")
 }
 
 // ─────────────────────────────────────────────
