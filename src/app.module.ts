@@ -15,6 +15,7 @@ import { ProjectsModule } from './projects/projects.module';
 import { TasksModule } from './tasks/tasks.module';
 import { CommentsModule } from './comments/comments.module';
 import { AttachmentsModule } from './attachments/attachments.module';
+import { LabelsModule } from './labels/labels.module';
 import { AuthorizationModule } from './common/authorization/authorization.module';
 import { AuditModule } from './common/audit/audit.module';
 import { AppController } from './app/app.controller';
@@ -39,6 +40,7 @@ import { RequestIdMiddleware } from './common/middleware/request-id.middleware';
     TasksModule,
     CommentsModule,
     AttachmentsModule,
+    LabelsModule,
   ],
   controllers: [AppController],
   providers: [

@@ -6,7 +6,9 @@ import {
   IsString,
   IsUUID,
   MaxLength,
+  IsArray,
 } from 'class-validator';
+import { Transform } from 'class-transformer';
 import { PaginationQueryDto } from '../../common/dto/pagination.dto';
 import { TaskStatus } from '../../generated/prisma/enums';
 
@@ -45,4 +47,17 @@ export class TaskQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsISO8601({ strict: true })
   dueAfter?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Filter tasks that have ALL of the given label IDs (AND). Pass as repeated query param: labelIds=uuid1&labelIds=uuid2',
+    type: [String],
+  })
+  @IsOptional()
+  @Transform(({ value }) =>
+    value === undefined ? undefined : Array.isArray(value) ? value : [value],
+  )
+  @IsArray()
+  @IsUUID('4', { each: true })
+  labelIds?: string[];
 }

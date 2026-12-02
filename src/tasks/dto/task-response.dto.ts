@@ -2,6 +2,7 @@ import { ApiProperty } from '@nestjs/swagger';
 import { TaskStatus, Priority } from '../../generated/prisma/enums';
 import { CommentResponseDto } from '../../comments/dto/comment-response.dto';
 import { AttachmentResponseDto } from '../../attachments/dto/attachment-response.dto';
+import { LabelResponseDto } from '../../labels/dto/label-response.dto';
 
 export class TaskProjectDto {
   @ApiProperty()
@@ -51,6 +52,9 @@ export class TaskResponseDto {
 
   @ApiProperty({ required: false, type: () => [AttachmentResponseDto] })
   attachments?: AttachmentResponseDto[];
+
+  @ApiProperty({ required: false, type: () => [LabelResponseDto] })
+  labels?: LabelResponseDto[];
 
   @ApiProperty()
   createdAt: Date;

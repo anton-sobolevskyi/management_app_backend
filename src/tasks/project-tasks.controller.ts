@@ -51,15 +51,22 @@ export class ProjectTasksController {
   @ApiOperation({
     summary: 'Get paginated tasks in a project',
     description:
-      'Supports filters: status, assignedToId, q (title/description search), dueBefore, dueAfter',
+      'Supports filters: status, assignedToId, q (title/description search), dueBefore, dueAfter, labelIds (AND)',
   })
   @Get()
   findAll(@Param('projectId') projectId: string, @Query() query: TaskQueryDto) {
-    const { status, assignedToId, q, dueBefore, dueAfter, ...pagination } =
-      query;
+    const {
+      status,
+      assignedToId,
+      q,
+      dueBefore,
+      dueAfter,
+      labelIds,
+      ...pagination
+    } = query;
     return this.tasksService.findAll(
       projectId,
-      { status, assignedToId, q, dueBefore, dueAfter },
+      { status, assignedToId, q, dueBefore, dueAfter, labelIds },
       pagination,
     );
   }
