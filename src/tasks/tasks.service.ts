@@ -11,6 +11,8 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { CreateTaskDto } from './dto/create-task.dto';
 import { UpdateTaskDto } from './dto/update-task.dto';
 import { TaskResponseDto } from './dto/task-response.dto';
+import { MyTasksDueFilter } from './dto/my-tasks-query.dto';
+import { MyTasksSummaryDto } from './dto/my-tasks-summary.dto';
 import { TaskStatus } from '../generated/prisma/enums';
 import type { Prisma } from '../generated/prisma/client';
 import { ATTACHMENT_PUBLIC_SELECT } from '../attachments/attachments.constants';
@@ -30,6 +32,12 @@ export type TaskListFilters = {
   labelIds?: string[];
 };
 
+export type MyWorkFilters = {
+  includeDone?: boolean;
+  dueFilter?: MyTasksDueFilter;
+  status?: TaskStatus;
+};
+
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
 function parseDate(value: string, field: string): Date {
@@ -44,6 +52,18 @@ function parseDate(value: string, field: string): Date {
 /** undefined = leave unchanged, null = clear, string = set. */
 function toDueDate(value: string | null | undefined): Date | null | undefined {
   return typeof value === 'string' ? parseDate(value, 'dueDate') : value;
+}
+
+/** UTC start of today (00:00:00.000Z). */
+function startOfUtcDay(d = new Date()): Date {
+  return new Date(
+    Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()),
+  );
+}
+
+/** Exclusive end of a UTC day range: start + n days. */
+function addUtcDays(start: Date, days: number): Date {
+  return new Date(start.getTime() + days * 86_400_000);
 }
 
 const TASK_DETAIL_COMMENT_LIMIT = 100;
@@ -104,6 +124,37 @@ export class TasksService {
       resourceId: taskId,
       projectId,
     });
+  }
+
+  private baseMyWorkWhere(userId: string): Prisma.TaskWhereInput {
+    return {
+      assignedToId: userId,
+      deletedAt: null,
+      project: { deletedAt: null, members: { some: { userId } } },
+    };
+  }
+
+  private applyDueFilter(
+    where: Prisma.TaskWhereInput,
+    dueFilter?: MyTasksDueFilter,
+  ): void {
+    if (!dueFilter) return;
+
+    const todayStart = startOfUtcDay();
+    const tomorrowStart = addUtcDays(todayStart, 1);
+    const weekEnd = addUtcDays(todayStart, 7);
+
+    switch (dueFilter) {
+      case MyTasksDueFilter.OVERDUE:
+        where.dueDate = { lt: todayStart, not: null };
+        break;
+      case MyTasksDueFilter.TODAY:
+        where.dueDate = { gte: todayStart, lt: tomorrowStart };
+        break;
+      case MyTasksDueFilter.WEEK:
+        where.dueDate = { gte: todayStart, lt: weekEnd };
+        break;
+    }
   }
 
   async create(
@@ -219,19 +270,20 @@ export class TasksService {
   /** "My work": open tasks assigned to the user, across projects they still belong to. */
   async findAssignedTo(
     userId: string,
-    filters: { includeDone?: boolean } = {},
+    filters: MyWorkFilters = {},
     query: PaginationQueryDto = {},
   ): Promise<PaginatedResponseDto<TaskResponseDto>> {
     const { page, limit, skip } = paginationArgs(query);
 
-    const where: Prisma.TaskWhereInput = {
-      assignedToId: userId,
-      deletedAt: null,
-      project: { deletedAt: null, members: { some: { userId } } },
-    };
-    if (!filters.includeDone) {
+    const where: Prisma.TaskWhereInput = this.baseMyWorkWhere(userId);
+
+    if (filters.status) {
+      where.status = filters.status;
+    } else if (!filters.includeDone) {
       where.status = { not: TaskStatus.DONE };
     }
+
+    this.applyDueFilter(where, filters.dueFilter);
 
     const [total, data] = await Promise.all([
       this.prisma.task.count({ where }),
@@ -249,6 +301,40 @@ export class TasksService {
     ]);
 
     return paginate(data, total, page, limit);
+  }
+
+  /** Dashboard counts for the My Work view. */
+  async myWorkSummary(userId: string): Promise<MyTasksSummaryDto> {
+    const base = this.baseMyWorkWhere(userId);
+    const openBase: Prisma.TaskWhereInput = {
+      ...base,
+      status: { not: TaskStatus.DONE },
+    };
+
+    const todayStart = startOfUtcDay();
+    const tomorrowStart = addUtcDays(todayStart, 1);
+    const weekEnd = addUtcDays(todayStart, 7);
+
+    const [overdue, dueToday, dueThisWeek, open] = await Promise.all([
+      this.prisma.task.count({
+        where: { ...openBase, dueDate: { lt: todayStart, not: null } },
+      }),
+      this.prisma.task.count({
+        where: {
+          ...openBase,
+          dueDate: { gte: todayStart, lt: tomorrowStart },
+        },
+      }),
+      this.prisma.task.count({
+        where: {
+          ...openBase,
+          dueDate: { gte: todayStart, lt: weekEnd },
+        },
+      }),
+      this.prisma.task.count({ where: openBase }),
+    ]);
+
+    return { overdue, dueToday, dueThisWeek, open };
   }
 
   async findOne(id: string): Promise<TaskResponseDto> {
