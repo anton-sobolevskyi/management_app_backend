@@ -19,10 +19,15 @@ import {
   paginationArgs,
 } from '../common/dto/pagination.dto';
 import { USER_PUBLIC_SELECT } from '../users/user-select';
+import { AuditService } from '../common/audit/audit.service';
+import { AuditActions } from '../common/audit/audit.actions';
 
 @Injectable()
 export class ProjectMembersService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private audit: AuditService,
+  ) {}
 
   async findAll(
     projectId: string,
@@ -103,7 +108,7 @@ export class ProjectMembersService {
 
     // A concurrent duplicate add hits the (userId, projectId) unique index;
     // the exception filter turns that P2002 into a 409.
-    return this.prisma.projectMember.create({
+    const member = await this.prisma.projectMember.create({
       data: {
         projectId,
         userId: user.id,
@@ -111,6 +116,17 @@ export class ProjectMembersService {
       },
       include: { user: { select: USER_PUBLIC_SELECT } },
     });
+
+    this.audit.log({
+      actorId: actorUserId,
+      action: AuditActions.MEMBER_ADDED,
+      resourceType: 'member',
+      resourceId: member.id,
+      projectId,
+      metadata: { targetUserId: user.id, role },
+    });
+
+    return member;
   }
 
   async updateRole(
@@ -155,11 +171,28 @@ export class ProjectMembersService {
         await this.assertNotLastOwner(tx, projectId);
       }
 
-      return tx.projectMember.update({
+      const previousRole = membership.role;
+
+      const updated = await tx.projectMember.update({
         where: { id: membership.id },
         data: { role: dto.role },
         include: { user: { select: USER_PUBLIC_SELECT } },
       });
+
+      this.audit.log({
+        actorId: actorUserId,
+        action: AuditActions.MEMBER_ROLE_CHANGED,
+        resourceType: 'member',
+        resourceId: membership.id,
+        projectId,
+        metadata: {
+          targetUserId,
+          from: previousRole,
+          to: dto.role,
+        },
+      });
+
+      return updated;
     });
   }
 
@@ -204,11 +237,25 @@ export class ProjectMembersService {
         data: { role: Role.ADMIN },
       });
 
-      return tx.projectMember.update({
+      const updated = await tx.projectMember.update({
         where: { id: target.id },
         data: { role: Role.OWNER },
         include: { user: { select: USER_PUBLIC_SELECT } },
       });
+
+      this.audit.log({
+        actorId: actorUserId,
+        action: AuditActions.OWNERSHIP_TRANSFERRED,
+        resourceType: 'project',
+        resourceId: projectId,
+        projectId,
+        metadata: {
+          previousOwnerId: actorUserId,
+          newOwnerId: newOwnerUserId,
+        },
+      });
+
+      return updated;
     });
   }
 
@@ -270,10 +317,25 @@ export class ProjectMembersService {
         data: { assignedToId: null },
       });
 
-      return tx.projectMember.delete({
+      const removed = await tx.projectMember.delete({
         where: { id: membership.id },
         include: { user: { select: USER_PUBLIC_SELECT } },
       });
+
+      this.audit.log({
+        actorId: actorUserId,
+        action: AuditActions.MEMBER_REMOVED,
+        resourceType: 'member',
+        resourceId: membership.id,
+        projectId,
+        metadata: {
+          targetUserId,
+          role: membership.role,
+          self: isSelf,
+        },
+      });
+
+      return removed;
     });
   }
 
