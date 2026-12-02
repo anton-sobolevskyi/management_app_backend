@@ -13,6 +13,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { ProjectMemberGuard } from '../common/authorization/project-member.guard';
 import { Roles } from '../common/decorators/roles.decorator';
 import { ProjectScope } from '../common/decorators/project-scope.decorator';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Role } from '../generated/prisma/enums';
 import {
   ApiBearerAuth,
@@ -40,15 +41,22 @@ export class TasksController {
 
   @ApiOperation({ summary: 'Update a task' })
   @Patch(':id')
-  update(@Param('id') id: string, @Body() dto: UpdateTaskDto) {
-    return this.tasksService.update(id, dto);
+  update(
+    @Param('id') id: string,
+    @Body() dto: UpdateTaskDto,
+    @CurrentUser('userId') userId: string,
+  ) {
+    return this.tasksService.update(id, dto, userId);
   }
 
   @ApiOperation({ summary: 'Soft delete a task' })
   @ApiResponse({ status: 200, type: TaskResponseDto })
   @Roles(Role.OWNER, Role.ADMIN)
   @Delete(':id')
-  softDelete(@Param('id') id: string) {
-    return this.tasksService.softDelete(id);
+  softDelete(
+    @Param('id') id: string,
+    @CurrentUser('userId') userId: string,
+  ) {
+    return this.tasksService.softDelete(id, userId);
   }
 }
