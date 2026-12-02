@@ -42,6 +42,7 @@
     "class-validator": "^0.15.1",
     "cookie-parser": "^1.4.7",
     "dotenv": "^18.0.8",
+    "ioredis": "^5.8.2",
     "nestjs-pino": "^5.3.1",
     "nodemailer": "^10.2.1",
     "passport": "^0.7.0",
