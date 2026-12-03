@@ -28,6 +28,10 @@ model User {
   tokenVersion Int       @default(0)
   // Set when the user proves they own the address (verification or reset link).
   emailVerifiedAt DateTime?
+  /// Base32 TOTP secret. Null until setup; cleared on disable.
+  totpSecret      String?
+  /// When 2FA was confirmed enabled. Null means disabled.
+  totpEnabledAt   DateTime?
 
   avatar             Attachment?     @relation("UserAvatar", fields: [avatarId], references: [id], onDelete: SetNull)
   projectMemberships ProjectMember[]

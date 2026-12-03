@@ -8,6 +8,7 @@ import { MailModule } from '../mail/mail.module';
 import { ApiKeysModule } from '../api-keys/api-keys.module';
 import { AccountTokensService } from './account-tokens.service';
 import { AccountRecoveryService } from './account-recovery.service';
+import { TotpService } from './totp.service';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { LocalAuthGuard } from './guards/local-auth.guard';
 import { JwtStrategy } from './strategies/jwt.strategy';
@@ -28,6 +29,7 @@ import { SimpleThrottlerGuard } from '../common/throttler/simple-throttler.guard
     AuthService,
     AccountTokensService,
     AccountRecoveryService,
+    TotpService,
     PasswordService,
     JwtAuthGuard,
     LocalAuthGuard,
