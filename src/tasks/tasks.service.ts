@@ -197,6 +197,11 @@ export class TasksService {
       title: task.title,
     });
 
+    // Creator watches by default so they hear about comments/status.
+    void this.prisma.taskWatcher
+      .create({ data: { taskId: task.id, userId: createdById } })
+      .catch(() => undefined);
+
     this.realtime.emitToProject(projectId, ServerEvents.TASK_CREATED, task);
 
     return task;
@@ -440,6 +445,32 @@ export class TasksService {
         projectId: task.projectId,
         title: task.title,
       });
+
+      // New assignee starts watching
+      if (dto.assignedToId) {
+        void this.prisma.taskWatcher
+          .upsert({
+            where: {
+              taskId_userId: { taskId: task.id, userId: dto.assignedToId },
+            },
+            create: { taskId: task.id, userId: dto.assignedToId },
+            update: {},
+          })
+          .catch(() => undefined);
+      }
+    }
+
+    if (dto.status !== undefined && dto.status !== existing.status) {
+      this.notifyWatchersStatusChange({
+        taskId: task.id,
+        projectId: task.projectId,
+        title: task.title,
+        from: existing.status,
+        to: dto.status,
+        actorId: actorUserId,
+        createdById: existing.createdById,
+        assignedToId: task.assignedToId,
+      });
     }
 
     this.realtime.emitToProject(task.projectId, ServerEvents.TASK_UPDATED, task);
@@ -501,5 +532,88 @@ export class TasksService {
     });
 
     return task;
+  }
+
+  async watch(taskId: string, userId: string): Promise<void> {
+    const task = await this.prisma.task.findFirst({
+      where: { id: taskId, deletedAt: null },
+      select: { id: true },
+    });
+    if (!task) {
+      throw new NotFoundException('Task not found');
+    }
+
+    await this.prisma.taskWatcher.upsert({
+      where: { taskId_userId: { taskId, userId } },
+      create: { taskId, userId },
+      update: {},
+    });
+  }
+
+  async unwatch(taskId: string, userId: string): Promise<void> {
+    await this.prisma.taskWatcher.deleteMany({
+      where: { taskId, userId },
+    });
+  }
+
+  async isWatching(
+    taskId: string,
+    userId: string,
+  ): Promise<{ watching: boolean }> {
+    const row = await this.prisma.taskWatcher.findUnique({
+      where: { taskId_userId: { taskId, userId } },
+      select: { userId: true },
+    });
+    return { watching: !!row };
+  }
+
+  private notifyWatchersStatusChange(opts: {
+    taskId: string;
+    projectId: string;
+    title: string;
+    from: string;
+    to: string;
+    actorId?: string;
+    createdById: string;
+    assignedToId: string | null;
+  }): void {
+    const {
+      taskId,
+      projectId,
+      title,
+      from,
+      to,
+      actorId,
+      createdById,
+      assignedToId,
+    } = opts;
+
+    void this.prisma.taskWatcher
+      .findMany({
+        where: { taskId },
+        select: { userId: true },
+      })
+      .then((watchers) => {
+        const recipients = new Set<string>();
+        for (const w of watchers) {
+          recipients.add(w.userId);
+        }
+        recipients.add(createdById);
+        if (assignedToId) recipients.add(assignedToId);
+        if (actorId) recipients.delete(actorId);
+
+        for (const userId of recipients) {
+          this.notifications.notify({
+            userId,
+            type: 'task.status_changed',
+            title: `“${title}” moved to ${to}`,
+            body: `Status: ${from} → ${to}`,
+            resourceType: 'task',
+            resourceId: taskId,
+            projectId,
+          });
+        }
+      })
+      .catch(() => undefined);
   }
 }

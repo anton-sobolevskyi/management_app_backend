@@ -55,6 +55,7 @@ export class CommentsService {
         projectId: true,
         createdById: true,
         assignedToId: true,
+        watchers: { select: { userId: true } },
       },
     });
 
@@ -162,7 +163,7 @@ export class CommentsService {
     return updated;
   }
 
-  /** Notify assignee + creator (not the author). Fire-and-forget. */
+  /** Notify assignee, creator, and watchers (not the author). */
   private notifyCommentParticipants(opts: {
     task: {
       id: string;
@@ -170,6 +171,7 @@ export class CommentsService {
       projectId: string;
       createdById: string;
       assignedToId: string | null;
+      watchers: { userId: string }[];
     };
     authorId: string;
     commentId: string;
@@ -184,6 +186,11 @@ export class CommentsService {
     }
     if (task.assignedToId && task.assignedToId !== authorId) {
       recipients.add(task.assignedToId);
+    }
+    for (const w of task.watchers) {
+      if (w.userId !== authorId) {
+        recipients.add(w.userId);
+      }
     }
 
     const body =
