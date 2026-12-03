@@ -71,7 +71,6 @@ export class ProjectsService {
       this.prisma.project.findMany({
         where,
         include: {
-          // A list view doesn't need every member of every project
           members: { orderBy: { joinedAt: 'asc' }, take: MEMBER_PREVIEW_LIMIT },
           _count: { select: { members: true } },
         },
@@ -81,7 +80,6 @@ export class ProjectsService {
       }),
     ]);
 
-    // One grouped query for the whole page: total and finished tasks per project
     const grouped = await this.prisma.task.groupBy({
       by: ['projectId', 'status'],
       where: { projectId: { in: data.map((p) => p.id) }, deletedAt: null },
@@ -114,7 +112,6 @@ export class ProjectsService {
     const project = await this.prisma.project.findFirst({
       where: { id, deletedAt: null },
       include: {
-        // Capped like the list view; GET /projects/:id/members pages through all
         members: {
           orderBy: [{ joinedAt: 'asc' }, { id: 'asc' }],
           take: MEMBER_DETAIL_LIMIT,
@@ -134,10 +131,6 @@ export class ProjectsService {
     return { ...rest, memberCount: _count.members };
   }
 
-  /**
-   * Full project snapshot for backup / migration.
-   * Does not include binary attachment content or secrets.
-   */
   async export(id: string): Promise<ProjectExportEnvelopeDto> {
     const project = await this.prisma.project.findFirst({
       where: { id, deletedAt: null },
@@ -247,42 +240,50 @@ export class ProjectsService {
   /**
    * Create a new project from an export snapshot.
    * Importer becomes OWNER. Foreign members are not auto-added.
-   * Assignees are matched by email when a local user exists.
+   * Assignees matched by email (via members map or explicit assigneeEmail).
    */
   async importFromExport(
     dto: ImportProjectDto,
     ownerId: string,
-  ): Promise<ProjectResponseDto & { imported: { labels: number; tasks: number; comments: number } }> {
+  ): Promise<
+    ProjectResponseDto & {
+      imported: { labels: number; tasks: number; comments: number };
+    }
+  > {
     if (dto.version !== 1) {
       throw new BadRequestException('Unsupported export version');
     }
 
     const name =
-      dto.name?.trim() ||
-      dto.project?.name?.trim() ||
-      'Imported project';
+      dto.name?.trim() || dto.project?.name?.trim() || 'Imported project';
     const description =
-      dto.project?.description !== undefined
-        ? dto.project.description
-        : null;
+      dto.project?.description !== undefined ? dto.project.description : null;
 
     const labelInputs = dto.labels ?? [];
     const taskInputs = dto.tasks ?? [];
 
-    // Resolve possible assignees by email in one query
+    // old userId → email from export members
+    const emailByOldUserId = new Map<string, string>();
+    for (const m of dto.members ?? []) {
+      if (m.user?.id && m.user?.email) {
+        emailByOldUserId.set(m.user.id, normalizeEmail(m.user.email));
+      }
+    }
+
     const emails = new Set<string>();
     for (const t of taskInputs) {
       if (t.assigneeEmail) {
         emails.add(normalizeEmail(t.assigneeEmail));
+      } else if (t.assignedToId) {
+        const em = emailByOldUserId.get(t.assignedToId);
+        if (em) emails.add(em);
       }
     }
+
     const usersByEmail = new Map<string, string>();
     if (emails.size > 0) {
       const found = await this.prisma.user.findMany({
-        where: {
-          email: { in: [...emails] },
-          deletedAt: null,
-        },
+        where: { email: { in: [...emails] }, deletedAt: null },
         select: { id: true, email: true },
       });
       for (const u of found) {
@@ -302,7 +303,6 @@ export class ProjectsService {
           },
         });
 
-        // Labels: map old id/name → new id
         const labelIdByOldKey = new Map<string, string>();
         let labelsCreated = 0;
         for (const lbl of labelInputs) {
@@ -315,7 +315,10 @@ export class ProjectsService {
           });
           labelsCreated += 1;
           if (lbl.id) labelIdByOldKey.set(lbl.id, created.id);
-          labelIdByOldKey.set(`name:${lbl.name.trim().toLowerCase()}`, created.id);
+          labelIdByOldKey.set(
+            `name:${lbl.name.trim().toLowerCase()}`,
+            created.id,
+          );
         }
 
         let tasksCreated = 0;
@@ -341,6 +344,9 @@ export class ProjectsService {
           if (t.assigneeEmail) {
             assignedToId =
               usersByEmail.get(normalizeEmail(t.assigneeEmail)) ?? null;
+          } else if (t.assignedToId) {
+            const em = emailByOldUserId.get(t.assignedToId);
+            if (em) assignedToId = usersByEmail.get(em) ?? null;
           }
 
           const task = await tx.task.create({
@@ -357,7 +363,6 @@ export class ProjectsService {
           });
           tasksCreated += 1;
 
-          // Label links
           const linked = new Set<string>();
           for (const tl of t.labels ?? []) {
             let newLabelId: string | undefined;
@@ -408,7 +413,6 @@ export class ProjectsService {
     };
   }
 
-  /** Cheap existence check; the guard already proved membership. */
   private async assertExists(id: string): Promise<void> {
     const project = await this.prisma.project.findFirst({
       where: { id, deletedAt: null },
@@ -433,7 +437,6 @@ export class ProjectsService {
   async softDelete(id: string): Promise<ProjectResponseDto> {
     await this.assertExists(id);
 
-    // All-or-nothing in the database; files are removed only after commit
     const { project, stored } = await this.prisma.$transaction(
       (tx) => this.softDeleteInTx(tx, id),
       { timeout: TX_TIMEOUT_MS },
@@ -444,21 +447,12 @@ export class ProjectsService {
     return project;
   }
 
-  /**
-   * Soft-delete a project (with its tasks, comments and attachment rows)
-   * inside the caller's transaction. The caller must purge the returned
-   * `stored` objects from S3 after the transaction commits.
-   *
-   * Uses relation filters instead of loading ids, so cost doesn't grow with
-   * the size of `IN (...)` lists.
-   */
   async softDeleteInTx(
     tx: Prisma.TransactionClient,
     id: string,
   ): Promise<{ project: ProjectResponseDto; stored: StoredObject[] }> {
     const now = new Date();
 
-    // Attachments of already-deleted tasks were removed when those were deleted
     const stored = await this.attachmentsService.detachFor(tx, {
       projectId: id,
     });

@@ -28,6 +28,36 @@ class ImportProjectMetaDto {
   description?: string | null;
 }
 
+class ImportMemberUserDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  id?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  email?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  name?: string;
+}
+
+class ImportMemberDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  role?: string;
+
+  @ApiPropertyOptional({ type: ImportMemberUserDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ImportMemberUserDto)
+  user?: ImportMemberUserDto;
+}
+
 class ImportLabelDto {
   @ApiPropertyOptional()
   @IsOptional()
@@ -96,7 +126,14 @@ class ImportTaskDto {
   dueDate?: string | null;
 
   @ApiPropertyOptional({
-    description: 'Original assignee email – matched to local users when possible',
+    description: 'Original assignee user id from export – resolved via members',
+  })
+  @IsOptional()
+  @IsString()
+  assignedToId?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Explicit assignee email (overrides id lookup)',
   })
   @IsOptional()
   @IsString()
@@ -148,6 +185,14 @@ export class ImportProjectDto {
   @MinLength(1)
   @MaxLength(200)
   name?: string;
+
+  @ApiPropertyOptional({ type: [ImportMemberDto] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(500)
+  @ValidateNested({ each: true })
+  @Type(() => ImportMemberDto)
+  members?: ImportMemberDto[];
 
   @ApiPropertyOptional({ type: [ImportLabelDto] })
   @IsOptional()
