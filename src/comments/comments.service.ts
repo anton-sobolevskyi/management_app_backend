@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthorizationService } from '../common/authorization/authorization.service';
 import { AttachmentsService } from '../attachments/attachments.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { ServerEvents } from '../realtime/realtime.events';
 import { CreateCommentDto } from './dto/create-comment.dto';
@@ -32,6 +33,7 @@ export class CommentsService {
     private prisma: PrismaService,
     private authz: AuthorizationService,
     private attachmentsService: AttachmentsService,
+    private notifications: NotificationsService,
     private realtime: RealtimeService,
   ) {}
 
@@ -46,15 +48,30 @@ export class CommentsService {
     });
 
     const task = await this.prisma.task.findFirst({
-      where: { id: taskId },
-      select: { projectId: true },
+      where: { id: taskId, deletedAt: null },
+      select: {
+        id: true,
+        title: true,
+        projectId: true,
+        createdById: true,
+        assignedToId: true,
+      },
     });
+
     if (task) {
       this.realtime.emitToProject(
         task.projectId,
         ServerEvents.COMMENT_CREATED,
         comment,
       );
+
+      this.notifyCommentParticipants({
+        task,
+        authorId,
+        commentId: comment.id,
+        authorName: comment.author?.name ?? 'Someone',
+        preview: dto.content,
+      });
     }
 
     return comment;
@@ -143,5 +160,45 @@ export class CommentsService {
     );
 
     return updated;
+  }
+
+  /** Notify assignee + creator (not the author). Fire-and-forget. */
+  private notifyCommentParticipants(opts: {
+    task: {
+      id: string;
+      title: string;
+      projectId: string;
+      createdById: string;
+      assignedToId: string | null;
+    };
+    authorId: string;
+    commentId: string;
+    authorName: string;
+    preview: string;
+  }): void {
+    const { task, authorId, commentId, authorName, preview } = opts;
+
+    const recipients = new Set<string>();
+    if (task.createdById && task.createdById !== authorId) {
+      recipients.add(task.createdById);
+    }
+    if (task.assignedToId && task.assignedToId !== authorId) {
+      recipients.add(task.assignedToId);
+    }
+
+    const body =
+      preview.length > 120 ? `${preview.slice(0, 117)}…` : preview;
+
+    for (const userId of recipients) {
+      this.notifications.notify({
+        userId,
+        type: 'comment.created',
+        title: `${authorName} commented on “${task.title}”`,
+        body,
+        resourceType: 'comment',
+        resourceId: commentId,
+        projectId: task.projectId,
+      });
+    }
   }
 }
