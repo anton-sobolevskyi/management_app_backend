@@ -23,8 +23,10 @@ import {
   ApiOkResponse,
   ApiOperation,
   ApiProperty,
+  ApiResponse,
 } from '@nestjs/swagger';
 import { ProjectResponseDto } from './dto/project-response.dto';
+import { ProjectExportEnvelopeDto } from './dto/project-export.dto';
 import {
   PaginatedResponseDto,
   PaginationQueryDto,
@@ -67,6 +69,20 @@ export class ProjectsController {
   @ApiOperation({ summary: 'Retrieve a single project' })
   findOne(@Param('id') id: string) {
     return this.projectsService.findOne(id);
+  }
+
+  @Get(':id/export')
+  @UseGuards(ProjectMemberGuard)
+  @ProjectScope('project', 'id')
+  @Roles(Role.OWNER, Role.ADMIN)
+  @ApiOperation({
+    summary: 'Export project as JSON snapshot',
+    description:
+      'Includes members, labels, tasks, comments, and attachment metadata. Binary files and secrets are omitted. Versioned for future import.',
+  })
+  @ApiResponse({ status: 200, type: ProjectExportEnvelopeDto })
+  export(@Param('id') id: string): Promise<ProjectExportEnvelopeDto> {
+    return this.projectsService.export(id);
   }
 
   @Patch(':id')

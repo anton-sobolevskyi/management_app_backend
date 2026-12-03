@@ -8,6 +8,7 @@ import type { Prisma } from '../generated/prisma/client';
 import { CreateProjectDto } from './dto/create-project.dto';
 import { UpdateProjectDto } from './dto/update-project.dto';
 import { ProjectResponseDto } from './dto/project-response.dto';
+import { ProjectExportEnvelopeDto } from './dto/project-export.dto';
 import { Role } from '../generated/prisma/enums';
 import {
   PaginatedResponseDto,
@@ -20,6 +21,7 @@ import { USER_PUBLIC_SELECT } from '../users/user-select';
 const MEMBER_PREVIEW_LIMIT = 20;
 const MEMBER_DETAIL_LIMIT = 100;
 const TX_TIMEOUT_MS = 20_000;
+const EXPORT_VERSION = 1;
 
 @Injectable()
 export class ProjectsService {
@@ -120,6 +122,116 @@ export class ProjectsService {
 
     const { _count, ...rest } = project;
     return { ...rest, memberCount: _count.members };
+  }
+
+  /**
+   * Full project snapshot for backup / migration.
+   * Does not include binary attachment content or secrets.
+   */
+  async export(id: string): Promise<ProjectExportEnvelopeDto> {
+    const project = await this.prisma.project.findFirst({
+      where: { id, deletedAt: null },
+      select: {
+        id: true,
+        name: true,
+        description: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+
+    if (!project) {
+      throw new NotFoundException('Project not found');
+    }
+
+    const [members, labels, tasks, attachments] = await Promise.all([
+      this.prisma.projectMember.findMany({
+        where: { projectId: id },
+        select: {
+          role: true,
+          joinedAt: true,
+          user: { select: { id: true, email: true, name: true } },
+        },
+        orderBy: [{ joinedAt: 'asc' }, { id: 'asc' }],
+      }),
+      this.prisma.label.findMany({
+        where: { projectId: id },
+        select: {
+          id: true,
+          name: true,
+          color: true,
+          createdAt: true,
+        },
+        orderBy: { name: 'asc' },
+      }),
+      this.prisma.task.findMany({
+        where: { projectId: id, deletedAt: null },
+        select: {
+          id: true,
+          title: true,
+          description: true,
+          status: true,
+          priority: true,
+          dueDate: true,
+          createdById: true,
+          assignedToId: true,
+          createdAt: true,
+          updatedAt: true,
+          labels: {
+            select: { label: { select: { id: true, name: true } } },
+          },
+          comments: {
+            where: { deletedAt: null },
+            select: {
+              id: true,
+              content: true,
+              authorId: true,
+              createdAt: true,
+              updatedAt: true,
+            },
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          },
+        },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      }),
+      this.prisma.attachment.findMany({
+        where: {
+          OR: [
+            { task: { projectId: id, deletedAt: null } },
+            { comment: { task: { projectId: id, deletedAt: null } } },
+          ],
+        },
+        select: {
+          id: true,
+          fileName: true,
+          mimeType: true,
+          sizeBytes: true,
+          type: true,
+          taskId: true,
+          commentId: true,
+          uploadedById: true,
+          createdAt: true,
+        },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      }),
+    ]);
+
+    return {
+      version: EXPORT_VERSION,
+      exportedAt: new Date().toISOString(),
+      project,
+      members: members.map((m) => ({
+        role: m.role,
+        joinedAt: m.joinedAt,
+        user: m.user,
+      })),
+      labels,
+      tasks: tasks.map(({ labels: tls, ...task }) => ({
+        ...task,
+        labels: tls.map((tl) => tl.label),
+      })),
+      attachments,
+    };
   }
 
   /** Cheap existence check; the guard already proved membership. */
