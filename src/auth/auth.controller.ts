@@ -38,6 +38,7 @@ import {
   TotpVerifyLoginDto,
   TotpSetupResponseDto,
   TotpStatusResponseDto,
+  TotpEnableResponseDto,
 } from './dto/totp.dto';
 import {
   SimpleThrottlerGuard,
@@ -311,18 +312,18 @@ export class AuthController {
 
   @ApiOperation({
     summary: 'Enable 2FA',
-    description: 'Confirm a valid code from the authenticator app.',
+    description:
+      'Confirm a valid authenticator code. Returns 10 one-time recovery codes – store them securely.',
   })
-  @ApiResponse({ status: 204 })
+  @ApiResponse({ status: 200, type: TotpEnableResponseDto })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard)
-  @HttpCode(204)
   @Post('2fa/enable')
-  async totpEnable(
+  totpEnable(
     @CurrentUser() user: AuthUser,
     @Body() dto: TotpCodeDto,
-  ): Promise<void> {
-    await this.totp.enable(user.userId, dto.code);
+  ): Promise<TotpEnableResponseDto> {
+    return this.totp.enable(user.userId, dto.code);
   }
 
   @ApiOperation({
@@ -342,9 +343,29 @@ export class AuthController {
   }
 
   @ApiOperation({
-    summary: 'Complete login with authenticator code',
+    summary: 'Regenerate recovery codes',
     description:
-      'Exchange the tempToken from POST /auth/login plus a TOTP code for a full session.',
+      'Invalidates previous codes. Requires password + TOTP. New codes returned once.',
+  })
+  @ApiResponse({ status: 200, type: TotpEnableResponseDto })
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Post('2fa/recovery-codes')
+  regenerateRecoveryCodes(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: TotpDisableDto,
+  ): Promise<TotpEnableResponseDto> {
+    return this.totp.regenerateRecoveryCodes(
+      user.userId,
+      dto.code,
+      dto.password,
+    );
+  }
+
+  @ApiOperation({
+    summary: 'Complete login with authenticator or recovery code',
+    description:
+      'Exchange the tempToken from POST /auth/login plus a TOTP code or recovery code for a full session.',
   })
   @ApiResponse({ status: 200, type: AuthResponseDto })
   @Throttle({ limit: 10, windowMs: 60_000 })

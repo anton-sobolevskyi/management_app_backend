@@ -26,9 +26,13 @@ export class TotpVerifyLoginDto {
   @MinLength(10)
   tempToken!: string;
 
-  @ApiProperty({ example: '123456' })
+  @ApiProperty({
+    example: '123456',
+    description: '6-digit TOTP code **or** a recovery code (XXXX-XXXX-XXXX-XXXX)',
+  })
   @IsString()
-  @Length(6, 6)
+  @MinLength(6)
+  @Length(6, 24)
   code!: string;
 }
 
@@ -48,4 +52,16 @@ export class TotpStatusResponseDto {
 
   @ApiPropertyOptional({ nullable: true })
   enabledAt!: Date | null;
+
+  @ApiProperty({ description: 'Unused recovery codes remaining' })
+  recoveryCodesRemaining!: number;
+}
+
+export class TotpEnableResponseDto {
+  @ApiProperty({
+    type: [String],
+    description:
+      'One-time recovery codes. Store them securely – they are never shown again.',
+  })
+  recoveryCodes!: string[];
 }
