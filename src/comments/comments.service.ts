@@ -2,6 +2,8 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthorizationService } from '../common/authorization/authorization.service';
 import { AttachmentsService } from '../attachments/attachments.service';
+import { RealtimeService } from '../realtime/realtime.service';
+import { ServerEvents } from '../realtime/realtime.events';
 import { CreateCommentDto } from './dto/create-comment.dto';
 import { ATTACHMENT_PUBLIC_SELECT } from '../attachments/attachments.constants';
 import { UpdateCommentDto } from './dto/update-comment.dto';
@@ -30,6 +32,7 @@ export class CommentsService {
     private prisma: PrismaService,
     private authz: AuthorizationService,
     private attachmentsService: AttachmentsService,
+    private realtime: RealtimeService,
   ) {}
 
   async create(
@@ -37,10 +40,24 @@ export class CommentsService {
     dto: CreateCommentDto,
     authorId: string,
   ): Promise<CommentResponseDto> {
-    return this.prisma.comment.create({
+    const comment = await this.prisma.comment.create({
       data: { content: dto.content, taskId, authorId },
       include: COMMENT_INCLUDE,
     });
+
+    const task = await this.prisma.task.findFirst({
+      where: { id: taskId },
+      select: { projectId: true },
+    });
+    if (task) {
+      this.realtime.emitToProject(
+        task.projectId,
+        ServerEvents.COMMENT_CREATED,
+        comment,
+      );
+    }
+
+    return comment;
   }
 
   async findAll(
@@ -83,20 +100,28 @@ export class CommentsService {
     userId: string,
   ): Promise<CommentResponseDto> {
     // One query: access check and caller role; no extra membership lookup
-    const comment = await this.authz.assertCommentAccess(userId, id);
-    await this.authz.assertCommentAuthorOrAdmin(userId, comment);
+    const access = await this.authz.assertCommentAccess(userId, id);
+    await this.authz.assertCommentAuthorOrAdmin(userId, access);
 
-    return this.prisma.comment.update({
+    const comment = await this.prisma.comment.update({
       where: { id },
       data: dto,
       include: COMMENT_INCLUDE,
     });
+
+    this.realtime.emitToProject(
+      access.task.projectId,
+      ServerEvents.COMMENT_UPDATED,
+      comment,
+    );
+
+    return comment;
   }
 
   async softDelete(id: string, userId: string): Promise<CommentResponseDto> {
     // One query: access check and caller role; no extra membership lookup
-    const comment = await this.authz.assertCommentAccess(userId, id);
-    await this.authz.assertCommentAuthorOrAdmin(userId, comment);
+    const access = await this.authz.assertCommentAccess(userId, id);
+    await this.authz.assertCommentAuthorOrAdmin(userId, access);
 
     const { updated, stored } = await this.prisma.$transaction(async (tx) => {
       const stored = await this.attachmentsService.detachFor(tx, {
@@ -110,6 +135,12 @@ export class CommentsService {
     });
 
     await this.attachmentsService.purgeObjects(stored);
+
+    this.realtime.emitToProject(
+      access.task.projectId,
+      ServerEvents.COMMENT_DELETED,
+      { id, taskId: updated.taskId, projectId: access.task.projectId },
+    );
 
     return updated;
   }
