@@ -19,6 +19,7 @@ import type {
 import { Logger } from '@nestjs/common';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { AuthService } from './auth.service';
+import { TotpService } from './totp.service';
 import { AccountRecoveryService } from './account-recovery.service';
 import {
   ForgotPasswordDto,
@@ -31,6 +32,13 @@ import { ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 import { AuthResponseDto } from './dto/auth-response.dto';
 import { LoginDto } from './dto/login.dto';
 import { SessionResponseDto } from './dto/session-response.dto';
+import {
+  TotpCodeDto,
+  TotpDisableDto,
+  TotpVerifyLoginDto,
+  TotpSetupResponseDto,
+  TotpStatusResponseDto,
+} from './dto/totp.dto';
 import {
   SimpleThrottlerGuard,
   Throttle,
@@ -52,6 +60,7 @@ export class AuthController {
   constructor(
     private authService: AuthService,
     private recovery: AccountRecoveryService,
+    private totp: TotpService,
     private config: AppConfigService,
   ) {}
 
@@ -128,8 +137,12 @@ export class AuthController {
     await this.recovery.sendVerificationEmail(user.userId);
   }
 
-  @ApiOperation({ summary: 'Login with email and password' })
-  @ApiResponse({ status: 200, type: AuthResponseDto })
+  @ApiOperation({
+    summary: 'Login with email and password',
+    description:
+      'If 2FA is enabled, returns `{ requires2fa: true, tempToken }` instead of access tokens. Complete login via POST /auth/2fa/verify.',
+  })
+  @ApiResponse({ status: 200 })
   @ApiResponse({ status: 401, description: 'Invalid credentials' })
   @Throttle({
     limit: 10,
@@ -143,12 +156,18 @@ export class AuthController {
     @Body() _body: LoginDto,
     @CurrentUser() user: AuthUser,
     @Response({ passthrough: true }) res: ExpressResponse,
-  ): Promise<AuthResponseDto> {
-    const { refreshToken, ...body } = await this.authService.login(
+  ) {
+    const result = await this.totp.afterPasswordLogin(
       user.userId,
       user.email,
-      user.tokenVersion,
+      user.tokenVersion ?? 0,
     );
+
+    if ('requires2fa' in result) {
+      return result;
+    }
+
+    const { refreshToken, ...body } = result;
     this.setRefreshCookie(res, refreshToken);
     return body;
   }
@@ -262,6 +281,85 @@ export class AuthController {
   ): Promise<void> {
     await this.authService.logoutAll(user.userId);
     res.clearCookie(REFRESH_COOKIE_NAME, getRefreshCookieOptions());
+  }
+
+  // ─────────────────────────────────────────────
+  // Two-factor authentication (TOTP)
+  // ─────────────────────────────────────────────
+
+  @ApiOperation({ summary: 'Whether 2FA is enabled for the current user' })
+  @ApiResponse({ status: 200, type: TotpStatusResponseDto })
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Get('2fa/status')
+  totpStatus(@CurrentUser() user: AuthUser) {
+    return this.totp.status(user.userId);
+  }
+
+  @ApiOperation({
+    summary: 'Start 2FA setup',
+    description:
+      'Returns a Base32 secret and otpauth URL. 2FA is not active until /auth/2fa/enable succeeds.',
+  })
+  @ApiResponse({ status: 200, type: TotpSetupResponseDto })
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @Post('2fa/setup')
+  totpSetup(@CurrentUser() user: AuthUser) {
+    return this.totp.setup(user.userId);
+  }
+
+  @ApiOperation({
+    summary: 'Enable 2FA',
+    description: 'Confirm a valid code from the authenticator app.',
+  })
+  @ApiResponse({ status: 204 })
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(204)
+  @Post('2fa/enable')
+  async totpEnable(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: TotpCodeDto,
+  ): Promise<void> {
+    await this.totp.enable(user.userId, dto.code);
+  }
+
+  @ApiOperation({
+    summary: 'Disable 2FA',
+    description: 'Requires current password and a valid authenticator code.',
+  })
+  @ApiResponse({ status: 204 })
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(204)
+  @Post('2fa/disable')
+  async totpDisable(
+    @CurrentUser() user: AuthUser,
+    @Body() dto: TotpDisableDto,
+  ): Promise<void> {
+    await this.totp.disable(user.userId, dto.code, dto.password);
+  }
+
+  @ApiOperation({
+    summary: 'Complete login with authenticator code',
+    description:
+      'Exchange the tempToken from POST /auth/login plus a TOTP code for a full session.',
+  })
+  @ApiResponse({ status: 200, type: AuthResponseDto })
+  @Throttle({ limit: 10, windowMs: 60_000 })
+  @HttpCode(200)
+  @Post('2fa/verify')
+  async totpVerifyLogin(
+    @Body() dto: TotpVerifyLoginDto,
+    @Response({ passthrough: true }) res: ExpressResponse,
+  ): Promise<AuthResponseDto> {
+    const { refreshToken, ...body } = await this.totp.verifyLogin(
+      dto.tempToken,
+      dto.code,
+    );
+    this.setRefreshCookie(res, refreshToken);
+    return body;
   }
 
   private setRefreshCookie(res: ExpressResponse, token: string) {

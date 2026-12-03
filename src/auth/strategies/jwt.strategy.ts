@@ -18,7 +18,17 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     });
   }
 
-  async validate(payload: { sub: string; email: string; tv?: number }) {
+  async validate(payload: {
+    sub: string;
+    email: string;
+    tv?: number;
+    purpose?: string;
+  }) {
+    // Short-lived 2FA challenge tokens must not unlock the API.
+    if (payload.purpose === '2fa') {
+      throw new UnauthorizedException('Complete 2FA verification first');
+    }
+
     const user = await this.prisma.user.findFirst({
       where: { id: payload.sub, deletedAt: null },
       select: { id: true, email: true, tokenVersion: true },
