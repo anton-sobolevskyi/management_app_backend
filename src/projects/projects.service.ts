@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   AttachmentsService,
@@ -9,7 +13,8 @@ import { CreateProjectDto } from './dto/create-project.dto';
 import { UpdateProjectDto } from './dto/update-project.dto';
 import { ProjectResponseDto } from './dto/project-response.dto';
 import { ProjectExportEnvelopeDto } from './dto/project-export.dto';
-import { Role } from '../generated/prisma/enums';
+import { ImportProjectDto } from './dto/import-project.dto';
+import { Priority, Role, TaskStatus } from '../generated/prisma/enums';
 import {
   PaginatedResponseDto,
   PaginationQueryDto,
@@ -17,11 +22,16 @@ import {
   paginationArgs,
 } from '../common/dto/pagination.dto';
 import { USER_PUBLIC_SELECT } from '../users/user-select';
+import { normalizeEmail } from '../common/utils/email';
 
 const MEMBER_PREVIEW_LIMIT = 20;
 const MEMBER_DETAIL_LIMIT = 100;
 const TX_TIMEOUT_MS = 20_000;
 const EXPORT_VERSION = 1;
+const IMPORT_TX_TIMEOUT_MS = 60_000;
+
+const STATUS_SET = new Set(Object.values(TaskStatus));
+const PRIORITY_SET = new Set(Object.values(Priority));
 
 @Injectable()
 export class ProjectsService {
@@ -231,6 +241,170 @@ export class ProjectsService {
         labels: tls.map((tl) => tl.label),
       })),
       attachments,
+    };
+  }
+
+  /**
+   * Create a new project from an export snapshot.
+   * Importer becomes OWNER. Foreign members are not auto-added.
+   * Assignees are matched by email when a local user exists.
+   */
+  async importFromExport(
+    dto: ImportProjectDto,
+    ownerId: string,
+  ): Promise<ProjectResponseDto & { imported: { labels: number; tasks: number; comments: number } }> {
+    if (dto.version !== 1) {
+      throw new BadRequestException('Unsupported export version');
+    }
+
+    const name =
+      dto.name?.trim() ||
+      dto.project?.name?.trim() ||
+      'Imported project';
+    const description =
+      dto.project?.description !== undefined
+        ? dto.project.description
+        : null;
+
+    const labelInputs = dto.labels ?? [];
+    const taskInputs = dto.tasks ?? [];
+
+    // Resolve possible assignees by email in one query
+    const emails = new Set<string>();
+    for (const t of taskInputs) {
+      if (t.assigneeEmail) {
+        emails.add(normalizeEmail(t.assigneeEmail));
+      }
+    }
+    const usersByEmail = new Map<string, string>();
+    if (emails.size > 0) {
+      const found = await this.prisma.user.findMany({
+        where: {
+          email: { in: [...emails] },
+          deletedAt: null,
+        },
+        select: { id: true, email: true },
+      });
+      for (const u of found) {
+        usersByEmail.set(u.email, u.id);
+      }
+    }
+
+    const result = await this.prisma.$transaction(
+      async (tx) => {
+        const project = await tx.project.create({
+          data: {
+            name,
+            description,
+            members: {
+              create: { userId: ownerId, role: Role.OWNER },
+            },
+          },
+        });
+
+        // Labels: map old id/name → new id
+        const labelIdByOldKey = new Map<string, string>();
+        let labelsCreated = 0;
+        for (const lbl of labelInputs) {
+          const created = await tx.label.create({
+            data: {
+              projectId: project.id,
+              name: lbl.name.trim(),
+              color: lbl.color ?? null,
+            },
+          });
+          labelsCreated += 1;
+          if (lbl.id) labelIdByOldKey.set(lbl.id, created.id);
+          labelIdByOldKey.set(`name:${lbl.name.trim().toLowerCase()}`, created.id);
+        }
+
+        let tasksCreated = 0;
+        let commentsCreated = 0;
+
+        for (const t of taskInputs) {
+          const status =
+            t.status && STATUS_SET.has(t.status as TaskStatus)
+              ? (t.status as TaskStatus)
+              : TaskStatus.TODO;
+          const priority =
+            t.priority && PRIORITY_SET.has(t.priority as Priority)
+              ? (t.priority as Priority)
+              : Priority.MEDIUM;
+
+          let dueDate: Date | null = null;
+          if (t.dueDate) {
+            const d = new Date(t.dueDate);
+            if (!Number.isNaN(d.getTime())) dueDate = d;
+          }
+
+          let assignedToId: string | null = null;
+          if (t.assigneeEmail) {
+            assignedToId =
+              usersByEmail.get(normalizeEmail(t.assigneeEmail)) ?? null;
+          }
+
+          const task = await tx.task.create({
+            data: {
+              title: t.title.trim(),
+              description: t.description ?? null,
+              status,
+              priority,
+              dueDate,
+              projectId: project.id,
+              createdById: ownerId,
+              assignedToId,
+            },
+          });
+          tasksCreated += 1;
+
+          // Label links
+          const linked = new Set<string>();
+          for (const tl of t.labels ?? []) {
+            let newLabelId: string | undefined;
+            if (tl.id) newLabelId = labelIdByOldKey.get(tl.id);
+            if (!newLabelId && tl.name) {
+              newLabelId = labelIdByOldKey.get(
+                `name:${tl.name.trim().toLowerCase()}`,
+              );
+            }
+            if (newLabelId && !linked.has(newLabelId)) {
+              linked.add(newLabelId);
+              await tx.taskLabel.create({
+                data: { taskId: task.id, labelId: newLabelId },
+              });
+            }
+          }
+
+          for (const c of t.comments ?? []) {
+            await tx.comment.create({
+              data: {
+                content: c.content,
+                taskId: task.id,
+                authorId: ownerId,
+              },
+            });
+            commentsCreated += 1;
+          }
+        }
+
+        return {
+          projectId: project.id,
+          labelsCreated,
+          tasksCreated,
+          commentsCreated,
+        };
+      },
+      { timeout: IMPORT_TX_TIMEOUT_MS },
+    );
+
+    const project = await this.findOne(result.projectId);
+    return {
+      ...project,
+      imported: {
+        labels: result.labelsCreated,
+        tasks: result.tasksCreated,
+        comments: result.commentsCreated,
+      },
     };
   }
 
