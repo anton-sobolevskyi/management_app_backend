@@ -44,6 +44,7 @@ model User {
   auditEvents        AuditEvent[]
   notifications      Notification[]
   apiKeys            ApiKey[]
+  recoveryCodes      RecoveryCode[]
 
   @@index([deletedAt])
   @@map("users")
@@ -89,6 +90,22 @@ model ApiKey {
   @@index([userId])
   @@index([keyHash])
   @@map("api_keys")
+}
+
+/// One-time backup codes for 2FA. Plaintext shown only at issue time.
+model RecoveryCode {
+  id        String    @id @default(uuid())
+  userId    String
+  /// SHA-256 of the normalized code (uppercase, no dashes/spaces).
+  codeHash  String
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, usedAt])
+  @@index([codeHash])
+  @@map("recovery_codes")
 }
 
 // ─────────────────────────────────────────────

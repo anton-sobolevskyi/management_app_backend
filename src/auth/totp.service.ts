@@ -4,16 +4,19 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { randomBytes } from 'crypto';
 import { authenticator } from 'otplib';
 import { PrismaService } from '../prisma/prisma.service';
 import { AppConfigService } from '../config/app-config.service';
 import { PasswordService } from './password.service';
 import { AuthService, IssuedTokens } from './auth.service';
+import { hashToken } from '../common/utils/token-hash';
 
 authenticator.options = { window: 1 };
 
 const TEMP_TOKEN_TTL_S = 5 * 60; // 5 minutes to finish 2FA
 const ISSUER = 'ManagementApp';
+const RECOVERY_CODE_COUNT = 10;
 
 @Injectable()
 export class TotpService {
@@ -25,7 +28,11 @@ export class TotpService {
     private auth: AuthService,
   ) {}
 
-  async status(userId: string): Promise<{ enabled: boolean; enabledAt: Date | null }> {
+  async status(userId: string): Promise<{
+    enabled: boolean;
+    enabledAt: Date | null;
+    recoveryCodesRemaining: number;
+  }> {
     const user = await this.prisma.user.findFirst({
       where: { id: userId, deletedAt: null },
       select: { totpEnabledAt: true },
@@ -33,9 +40,17 @@ export class TotpService {
     if (!user) {
       throw new UnauthorizedException();
     }
+
+    const recoveryCodesRemaining = user.totpEnabledAt
+      ? await this.prisma.recoveryCode.count({
+          where: { userId, usedAt: null },
+        })
+      : 0;
+
     return {
       enabled: user.totpEnabledAt !== null,
       enabledAt: user.totpEnabledAt,
+      recoveryCodesRemaining,
     };
   }
 
@@ -65,8 +80,14 @@ export class TotpService {
     return { secret, otpauthUrl };
   }
 
-  /** Confirm the first valid code → enable 2FA. */
-  async enable(userId: string, code: string): Promise<void> {
+  /**
+   * Confirm the first valid code → enable 2FA and issue recovery codes.
+   * Recovery codes are returned **once**.
+   */
+  async enable(
+    userId: string,
+    code: string,
+  ): Promise<{ recoveryCodes: string[] }> {
     const user = await this.prisma.user.findFirst({
       where: { id: userId, deletedAt: null },
       select: { totpSecret: true, totpEnabledAt: true },
@@ -85,10 +106,23 @@ export class TotpService {
       throw new UnauthorizedException('Invalid authenticator code');
     }
 
-    await this.prisma.user.update({
-      where: { id: userId },
-      data: { totpEnabledAt: new Date() },
-    });
+    const recoveryCodes = this.generateRecoveryCodes();
+
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: userId },
+        data: { totpEnabledAt: new Date() },
+      }),
+      this.prisma.recoveryCode.deleteMany({ where: { userId } }),
+      this.prisma.recoveryCode.createMany({
+        data: recoveryCodes.map((c) => ({
+          userId,
+          codeHash: hashToken(normalizeRecoveryCode(c)),
+        })),
+      }),
+    ]);
+
+    return { recoveryCodes };
   }
 
   async disable(
@@ -112,10 +146,53 @@ export class TotpService {
       throw new UnauthorizedException('Invalid authenticator code');
     }
 
-    await this.prisma.user.update({
-      where: { id: userId },
-      data: { totpSecret: null, totpEnabledAt: null },
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: userId },
+        data: { totpSecret: null, totpEnabledAt: null },
+      }),
+      this.prisma.recoveryCode.deleteMany({ where: { userId } }),
+    ]);
+  }
+
+  /**
+   * Replace all recovery codes. Requires password + current TOTP.
+   * New codes returned once.
+   */
+  async regenerateRecoveryCodes(
+    userId: string,
+    code: string,
+    password: string,
+  ): Promise<{ recoveryCodes: string[] }> {
+    const user = await this.prisma.user.findFirst({
+      where: { id: userId, deletedAt: null },
+      select: { passwordHash: true, totpSecret: true, totpEnabledAt: true },
     });
+    if (!user || !user.totpEnabledAt || !user.totpSecret) {
+      throw new BadRequestException('2FA is not enabled');
+    }
+
+    const passwordOk = await this.passwords.verify(password, user.passwordHash);
+    if (!passwordOk) {
+      throw new UnauthorizedException('Invalid password');
+    }
+    if (!authenticator.check(code, user.totpSecret)) {
+      throw new UnauthorizedException('Invalid authenticator code');
+    }
+
+    const recoveryCodes = this.generateRecoveryCodes();
+
+    await this.prisma.$transaction([
+      this.prisma.recoveryCode.deleteMany({ where: { userId } }),
+      this.prisma.recoveryCode.createMany({
+        data: recoveryCodes.map((c) => ({
+          userId,
+          codeHash: hashToken(normalizeRecoveryCode(c)),
+        })),
+      }),
+    ]);
+
+    return { recoveryCodes };
   }
 
   /** After password login: either full tokens or a 2FA challenge. */
@@ -152,7 +229,10 @@ export class TotpService {
     };
   }
 
-  /** Exchange temp token + TOTP code for a full session. */
+  /**
+   * Exchange temp token + TOTP **or** recovery code for a full session.
+   * Recovery codes are single-use.
+   */
   async verifyLogin(tempToken: string, code: string): Promise<IssuedTokens> {
     let payload: {
       sub: string;
@@ -194,10 +274,43 @@ export class TotpService {
       throw new UnauthorizedException('Invalid or expired 2FA token');
     }
 
-    if (!authenticator.check(code, user.totpSecret)) {
-      throw new UnauthorizedException('Invalid authenticator code');
+    const trimmed = code.trim();
+    const isTotp =
+      /^\d{6}$/.test(trimmed) && authenticator.check(trimmed, user.totpSecret);
+
+    if (!isTotp) {
+      const used = await this.consumeRecoveryCode(user.id, trimmed);
+      if (!used) {
+        throw new UnauthorizedException('Invalid authenticator or recovery code');
+      }
     }
 
     return this.auth.login(user.id, user.email, user.tokenVersion);
   }
+
+  private generateRecoveryCodes(): string[] {
+    const codes: string[] = [];
+    for (let i = 0; i < RECOVERY_CODE_COUNT; i++) {
+      // 8 bytes → 16 hex chars, formatted XXXX-XXXX-XXXX-XXXX style groups of 4
+      const raw = randomBytes(8).toString('hex').toUpperCase();
+      codes.push(`${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}-${raw.slice(12, 16)}`);
+    }
+    return codes;
+  }
+
+  private async consumeRecoveryCode(
+    userId: string,
+    code: string,
+  ): Promise<boolean> {
+    const codeHash = hashToken(normalizeRecoveryCode(code));
+    const { count } = await this.prisma.recoveryCode.updateMany({
+      where: { userId, codeHash, usedAt: null },
+      data: { usedAt: new Date() },
+    });
+    return count === 1;
+  }
+}
+
+function normalizeRecoveryCode(code: string): string {
+  return code.replace(/[\s-]/g, '').toUpperCase();
 }
