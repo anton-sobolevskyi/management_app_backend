@@ -5,6 +5,7 @@ import { PassportModule } from '@nestjs/passport';
 import { JwtModule } from '@nestjs/jwt';
 import { PrismaModule } from '../prisma/prisma.module';
 import { MailModule } from '../mail/mail.module';
+import { ApiKeysModule } from '../api-keys/api-keys.module';
 import { AccountTokensService } from './account-tokens.service';
 import { AccountRecoveryService } from './account-recovery.service';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
@@ -16,7 +17,13 @@ import { PasswordService } from './password.service';
 import { SimpleThrottlerGuard } from '../common/throttler/simple-throttler.guard';
 
 @Module({
-  imports: [PrismaModule, MailModule, PassportModule, JwtModule.register({})],
+  imports: [
+    PrismaModule,
+    MailModule,
+    ApiKeysModule,
+    PassportModule,
+    JwtModule.register({}),
+  ],
   providers: [
     AuthService,
     AccountTokensService,
@@ -30,6 +37,6 @@ import { SimpleThrottlerGuard } from '../common/throttler/simple-throttler.guard
     TokenCleanupService,
   ],
   controllers: [AuthController],
-  exports: [AccountRecoveryService, PasswordService],
+  exports: [AccountRecoveryService, PasswordService, JwtAuthGuard],
 })
 export class AuthModule {}

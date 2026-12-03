@@ -19,6 +19,7 @@ import { LabelsModule } from './labels/labels.module';
 import { ActivityModule } from './activity/activity.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { WebhooksModule } from './webhooks/webhooks.module';
+import { ApiKeysModule } from './api-keys/api-keys.module';
 import { AuthorizationModule } from './common/authorization/authorization.module';
 import { AuditModule } from './common/audit/audit.module';
 import { AppController } from './app/app.controller';
@@ -39,6 +40,7 @@ import { RequestIdMiddleware } from './common/middleware/request-id.middleware';
     AuthorizationModule,
     UsersModule,
     AuthModule,
+    ApiKeysModule,
     ProjectsModule,
     TasksModule,
     CommentsModule,
