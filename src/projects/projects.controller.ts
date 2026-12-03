@@ -12,6 +12,7 @@ import {
 import { ProjectsService } from './projects.service';
 import { CreateProjectDto } from './dto/create-project.dto';
 import { UpdateProjectDto } from './dto/update-project.dto';
+import { ImportProjectDto } from './dto/import-project.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { ProjectMemberGuard } from '../common/authorization/project-member.guard';
 import { Roles } from '../common/decorators/roles.decorator';
@@ -47,6 +48,20 @@ export class ProjectsController {
   @ApiOperation({ summary: 'Create a new project' })
   create(@Body() dto: CreateProjectDto, @CurrentUser('userId') userId: string) {
     return this.projectsService.create(dto, userId);
+  }
+
+  @Post('import')
+  @ApiOperation({
+    summary: 'Import a project from an export JSON snapshot',
+    description:
+      'Creates a new project owned by the caller. Restores labels, tasks, and comments. Assignees matched by email when users exist locally. Attachments and foreign members are skipped.',
+  })
+  @ApiResponse({ status: 201, type: ProjectResponseDto })
+  import(
+    @Body() dto: ImportProjectDto,
+    @CurrentUser('userId') userId: string,
+  ) {
+    return this.projectsService.importFromExport(dto, userId);
   }
 
   @ApiOkResponse({ type: PaginatedProjectResponseDto })
