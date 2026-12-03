@@ -8,6 +8,8 @@ import { AttachmentsService } from '../attachments/attachments.service';
 import { AuditService } from '../common/audit/audit.service';
 import { AuditActions } from '../common/audit/audit.actions';
 import { NotificationsService } from '../notifications/notifications.service';
+import { RealtimeService } from '../realtime/realtime.service';
+import { ServerEvents } from '../realtime/realtime.events';
 import { CreateTaskDto } from './dto/create-task.dto';
 import { UpdateTaskDto } from './dto/update-task.dto';
 import { TaskResponseDto } from './dto/task-response.dto';
@@ -84,6 +86,7 @@ export class TasksService {
     private attachmentsService: AttachmentsService,
     private audit: AuditService,
     private notifications: NotificationsService,
+    private realtime: RealtimeService,
   ) {}
 
   private async assertAssigneeIsMember(
@@ -193,6 +196,8 @@ export class TasksService {
       projectId,
       title: task.title,
     });
+
+    this.realtime.emitToProject(projectId, ServerEvents.TASK_CREATED, task);
 
     return task;
   }
@@ -437,6 +442,8 @@ export class TasksService {
       });
     }
 
+    this.realtime.emitToProject(task.projectId, ServerEvents.TASK_UPDATED, task);
+
     return task;
   }
 
@@ -486,6 +493,11 @@ export class TasksService {
       resourceId: id,
       projectId: exists.projectId,
       metadata: { title: exists.title },
+    });
+
+    this.realtime.emitToProject(exists.projectId, ServerEvents.TASK_DELETED, {
+      id,
+      projectId: exists.projectId,
     });
 
     return task;
