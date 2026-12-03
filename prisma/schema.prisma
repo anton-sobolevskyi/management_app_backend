@@ -39,6 +39,7 @@ model User {
   uploadedFiles      Attachment[]    @relation("AttachmentUploadedBy")
   auditEvents        AuditEvent[]
   notifications      Notification[]
+  apiKeys            ApiKey[]
 
   @@index([deletedAt])
   @@map("users")
@@ -63,6 +64,27 @@ model RefreshToken {
   @@index([userId])
   @@index([expiresAt])
   @@map("refresh_tokens")
+}
+
+model ApiKey {
+  id         String    @id @default(uuid())
+  userId     String
+  /// Human label, e.g. "CI bot", "Zapier"
+  name       String
+  /// First 8 chars of the raw key for display (mgmt_abcd1234…)
+  prefix     String
+  /// SHA-256 of the full raw key. Never store plaintext after create.
+  keyHash    String    @unique
+  lastUsedAt DateTime?
+  expiresAt  DateTime?
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([keyHash])
+  @@map("api_keys")
 }
 
 // ─────────────────────────────────────────────
